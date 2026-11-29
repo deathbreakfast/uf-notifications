@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc};
 use privacy_helpers::{
-    as_system, as_user, seed_user, setup_valence_with, TEST_USER_A, TEST_USER_B,
+    as_system, as_user, seed_user, setup_valence_configured, TEST_USER_A, TEST_USER_B,
 };
 use uf_notifications_core::channels::{
     ChannelError, ChannelKind, Contact, NotificationChannel, NotificationChannels,
@@ -134,7 +134,7 @@ async fn lab() -> Lab {
     let channels = NotificationChannels::new()
         .with(email.clone())
         .with(text.clone());
-    let system = setup_valence_with(|b| NotificationChannels::install(b, channels)).await;
+    let system = setup_valence_configured(|b| NotificationChannels::install(b, channels)).await;
     seed_user(TEST_USER_A, &system).await;
     seed_user(TEST_USER_B, &system).await;
     Lab {
@@ -357,7 +357,7 @@ async fn channel_failure_is_recorded_then_cleared_on_retry() {
 
 #[tokio::test]
 async fn no_channels_installed_behaves_as_in_app_only() {
-    let system = as_system(&setup_valence_with(|b| b).await);
+    let system = as_system(&setup_valence_configured(|b| b).await);
     seed_user(TEST_USER_A, &system).await;
     assert!(!channel_configured(&system, ChannelKind::Email));
     assert!(!channel_configured(&system, ChannelKind::Text));
@@ -477,8 +477,9 @@ async fn phone_code_wrong_expired_and_too_many_tries() {
 #[tokio::test]
 async fn phone_verification_needs_a_text_channel() {
     let only_email = NotificationChannels::new().with(Recorder::new(ChannelKind::Email));
-    let system =
-        as_system(&setup_valence_with(|b| NotificationChannels::install(b, only_email)).await);
+    let system = as_system(
+        &setup_valence_configured(|b| NotificationChannels::install(b, only_email)).await,
+    );
     seed_user(TEST_USER_A, &system).await;
     let a = as_user(&system, TEST_USER_A);
     assert!(matches!(
