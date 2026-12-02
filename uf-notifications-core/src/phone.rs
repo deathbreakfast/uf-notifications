@@ -1,23 +1,33 @@
 //! Phone number verification for text notifications.
 //!
 //! [`start_phone_verification`] texts a 6-digit code to a number through the
-//! host's Text channel and keeps only a salted SHA-256 of it, for 10 minutes
-//! and at most [`MAX_CODE_TRIES`] tries. [`confirm_phone_verification`]
+//! host's Text channel and keeps only an HMAC-SHA256 of it, keyed with the
+//! host's [verification key](NotificationChannels::with_verification_key),
+//! for 10 minutes and at most [`MAX_CODE_TRIES`] tries. Without the key,
+//! someone who can read the stored hash can't test the million possible
+//! codes offline. [`confirm_phone_verification`]
 //! checks the code and, when it matches, stores the number as verified on the
 //! person's [`NotificationContact`](crate::NotificationContact) row. That row
 //! is owner-only and deleted with the account. Both run as the signed-in
 //! person; nothing here elevates.
+//!
+//! Texts cost the host money, so each account gets at most
+//! [`MAX_CODES_PER_USER_PER_DAY`] codes and each number at most
+//! [`MAX_CODES_PER_NUMBER_PER_DAY`] per UTC day, across every account. The
+//! per-number count lives in [`NotificationPhoneQuota`], keyed by an HMAC of
+//! the number so the table never holds the number itself.
 
 use chrono::{DateTime, Duration, Utc};
+use hmac::{Hmac, Mac};
 use rand::Rng;
-use sha2::{Digest as _, Sha256};
+use sha2::Sha256;
 use valence::{Model, RecordId, Valence};
 
 use crate::channels::{
     ChannelError, ChannelKind, Contact, NotificationChannels, OutgoingNotification,
     PHONE_CODE_KIND_ID,
 };
-use crate::generated::NotificationContact;
+use crate::generated::{NotificationContact, NotificationPhoneQuota};
 
 /// How long a code stays valid.
 pub const CODE_TTL_MINUTES: i64 = 10;
@@ -25,16 +35,24 @@ pub const CODE_TTL_MINUTES: i64 = 10;
 pub const MAX_CODE_TRIES: i64 = 5;
 /// Shortest gap between two codes sent to the same person.
 pub const RESEND_AFTER_SECONDS: i64 = 60;
+/// Codes one account may be sent per UTC day.
+pub const MAX_CODES_PER_USER_PER_DAY: i64 = 5;
+/// Codes one number may be sent per UTC day, across every account.
+pub const MAX_CODES_PER_NUMBER_PER_DAY: i64 = 3;
 
 /// Why phone verification failed.
 #[derive(Debug)]
 pub enum PhoneVerificationError {
     /// The number is not E.164 (`+` and 8 to 15 digits).
     InvalidNumber,
-    /// The host installed no Text channel.
+    /// The host installed no Text channel, or no verification key.
     TextNotConfigured,
     /// A code went out less than [`RESEND_AFTER_SECONDS`] ago.
     TooSoon,
+    /// This account was sent [`MAX_CODES_PER_USER_PER_DAY`] codes today.
+    DailyLimit,
+    /// This number was sent [`MAX_CODES_PER_NUMBER_PER_DAY`] codes today.
+    NumberDailyLimit,
     /// There is no code waiting; start verification first.
     NoPendingCode,
     /// The code is older than [`CODE_TTL_MINUTES`].
@@ -55,6 +73,10 @@ impl std::fmt::Display for PhoneVerificationError {
             Self::InvalidNumber => write!(f, "invalid phone number"),
             Self::TextNotConfigured => write!(f, "text messages are not available"),
             Self::TooSoon => write!(f, "a code was sent less than a minute ago"),
+            Self::DailyLimit => write!(f, "daily verification code limit reached for this account"),
+            Self::NumberDailyLimit => {
+                write!(f, "daily verification code limit reached for this number")
+            }
             Self::NoPendingCode => write!(f, "no verification code is waiting"),
             Self::Expired => write!(f, "verification code expired"),
             Self::WrongCode => write!(f, "wrong verification code"),
@@ -95,12 +117,34 @@ pub fn normalize_phone(number: &str) -> Option<String> {
     ok.then_some(n)
 }
 
-fn hash_code(salt: &str, code: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(salt.as_bytes());
-    h.update(b":");
-    h.update(code.as_bytes());
-    hex::encode(h.finalize())
+/// Hex HMAC-SHA256 of `parts` joined by `:`, keyed with `key`.
+fn keyed_hash(key: &[u8], parts: &[&str]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes a key of any length");
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            mac.update(b":");
+        }
+        mac.update(part.as_bytes());
+    }
+    hex::encode(mac.finalize().into_bytes())
+}
+
+fn hash_code(key: &[u8], salt: &str, code: &str) -> String {
+    keyed_hash(key, &["code", salt, code])
+}
+
+/// [`NotificationPhoneQuota`] id for `number` on `day`.
+fn quota_id(key: &[u8], number: &str, day: &str) -> String {
+    format!("{}:{day}", keyed_hash(key, &["number", number]))
+}
+
+fn utc_day(now: DateTime<Utc>) -> String {
+    now.format("%Y-%m-%d").to_string()
+}
+
+/// The host's verification key, when it installed a Text channel and a key.
+fn verification_key(valence: &Valence) -> Option<Vec<u8>> {
+    NotificationChannels::get(valence).and_then(|c| c.verification_key().map(<[u8]>::to_vec))
 }
 
 /// Compare without stopping at the first difference.
@@ -144,6 +188,7 @@ fn contact_row(
     code_hash: Option<String>,
     code_salt: Option<String>,
     code_expires_at: Option<DateTime<Utc>>,
+    codes_sent: (Option<String>, Option<i64>),
     code_tries: i64,
     now: DateTime<Utc>,
 ) -> valence::Result<NotificationContact> {
@@ -155,13 +200,42 @@ fn contact_row(
         code_hash,
         code_salt,
         code_expires_at,
+        codes_sent.0,
+        codes_sent.1,
         code_tries,
         now,
     )
 }
 
+/// The row's `(codes_sent_day, codes_sent_count)`, carried over unchanged.
+fn codes_sent(row: &NotificationContact) -> (Option<String>, Option<i64>) {
+    (
+        row.codes_sent_day().cloned(),
+        row.codes_sent_count().copied(),
+    )
+}
+
 async fn save(valence: &Valence, user: &RecordId, row: NotificationContact) -> valence::Result<()> {
     NotificationContact::upsert(user.id(), row, valence, valence::use_!(r"On the **notification preferences page**, when someone adds or confirms a phone number, we **save Notification Contact** with the code waiting for it or the verified number, so **notification delivery** can text them. Only that person writes the row.")).await?;
+    Ok(())
+}
+
+/// Codes already sent to `number` on `day`, read as the person asking.
+async fn number_sent_today(valence: &Valence, quota_id: &str) -> valence::Result<i64> {
+    let row = NotificationPhoneQuota::get(quota_id, valence, valence::use_!(r"On the **notification preferences page**, when someone asks for a phone verification code, we **read Notification Phone Quota** to see how many codes that number got today, so one number can't be texted without limit. The row holds a keyed hash of the number, never the number.")).await?;
+    Ok(row.map_or(0, |r| *r.count()))
+}
+
+/// Record one more code sent to the number behind `quota_id` on `day`.
+async fn count_number_send(
+    valence: &Valence,
+    quota_id: &str,
+    day: &str,
+    count: i64,
+    now: DateTime<Utc>,
+) -> valence::Result<()> {
+    let row = NotificationPhoneQuota::new(day.to_string(), count, now)?;
+    NotificationPhoneQuota::upsert(quota_id, row, valence, valence::use_!(r"On the **notification preferences page**, after a phone verification code is sent, we **save Notification Phone Quota** with that number's count for today, so one number can't be texted without limit. The row holds a keyed hash of the number, never the number.")).await?;
     Ok(())
 }
 
@@ -174,8 +248,11 @@ async fn save(valence: &Valence, user: &RecordId, row: NotificationContact) -> v
 ///
 /// [`PhoneVerificationError::InvalidNumber`],
 /// [`TextNotConfigured`](PhoneVerificationError::TextNotConfigured),
-/// [`TooSoon`](PhoneVerificationError::TooSoon), [`Send`](PhoneVerificationError::Send)
-/// or [`Store`](PhoneVerificationError::Store).
+/// [`TooSoon`](PhoneVerificationError::TooSoon),
+/// [`DailyLimit`](PhoneVerificationError::DailyLimit),
+/// [`NumberDailyLimit`](PhoneVerificationError::NumberDailyLimit),
+/// [`Send`](PhoneVerificationError::Send) or
+/// [`Store`](PhoneVerificationError::Store).
 pub async fn start_phone_verification(
     valence: &Valence,
     user: &RecordId,
@@ -199,6 +276,7 @@ pub async fn start_phone_verification_at(
     let channel = NotificationChannels::get(valence)
         .and_then(|c| c.channel(ChannelKind::Text).cloned())
         .ok_or(PhoneVerificationError::TextNotConfigured)?;
+    let key = verification_key(valence).ok_or(PhoneVerificationError::TextNotConfigured)?;
     let existing = load(valence, user).await?;
     if let Some(sent_at) = existing
         .as_ref()
@@ -208,6 +286,21 @@ pub async fn start_phone_verification_at(
         if now < sent_at + Duration::seconds(RESEND_AFTER_SECONDS) {
             return Err(PhoneVerificationError::TooSoon);
         }
+    }
+
+    let day = utc_day(now);
+    let user_sent_today = existing
+        .as_ref()
+        .filter(|r| r.codes_sent_day() == Some(&day))
+        .and_then(|r| r.codes_sent_count().copied())
+        .unwrap_or(0);
+    if user_sent_today >= MAX_CODES_PER_USER_PER_DAY {
+        return Err(PhoneVerificationError::DailyLimit);
+    }
+    let quota_id = quota_id(&key, &number, &day);
+    let number_sent = number_sent_today(valence, &quota_id).await?;
+    if number_sent >= MAX_CODES_PER_NUMBER_PER_DAY {
+        return Err(PhoneVerificationError::NumberDailyLimit);
     }
 
     let (code, salt) = {
@@ -231,6 +324,7 @@ pub async fn start_phone_verification_at(
         )
         .await
         .map_err(PhoneVerificationError::Send)?;
+    count_number_send(valence, &quota_id, &day, number_sent + 1, now).await?;
 
     let (phone, verified_at) = existing.as_ref().map_or((None, None), |r| {
         (r.phone().cloned(), r.phone_verified_at().copied())
@@ -240,9 +334,10 @@ pub async fn start_phone_verification_at(
         phone,
         verified_at,
         Some(number),
-        Some(hash_code(&salt, &code)),
+        Some(hash_code(&key, &salt, &code)),
         Some(salt),
         Some(now + Duration::minutes(CODE_TTL_MINUTES)),
+        (Some(day), Some(user_sent_today + 1)),
         0,
         now,
     )?;
@@ -257,7 +352,9 @@ pub async fn start_phone_verification_at(
 ///
 /// # Errors
 ///
-/// [`PhoneVerificationError::NoPendingCode`], [`Expired`](PhoneVerificationError::Expired),
+/// [`PhoneVerificationError::TextNotConfigured`],
+/// [`NoPendingCode`](PhoneVerificationError::NoPendingCode),
+/// [`Expired`](PhoneVerificationError::Expired),
 /// [`WrongCode`](PhoneVerificationError::WrongCode),
 /// [`TooManyTries`](PhoneVerificationError::TooManyTries) or
 /// [`Store`](PhoneVerificationError::Store).
@@ -280,6 +377,7 @@ pub async fn confirm_phone_verification_at(
     code: &str,
     now: DateTime<Utc>,
 ) -> Result<(), PhoneVerificationError> {
+    let key = verification_key(valence).ok_or(PhoneVerificationError::TextNotConfigured)?;
     let row = load(valence, user)
         .await?
         .ok_or(PhoneVerificationError::NoPendingCode)?;
@@ -299,7 +397,7 @@ pub async fn confirm_phone_verification_at(
         return Err(PhoneVerificationError::Expired);
     }
 
-    if !same(&hash_code(&salt, code.trim()), &hash) {
+    if !same(&hash_code(&key, &salt, code.trim()), &hash) {
         let updated = contact_row(
             user,
             row.phone().cloned(),
@@ -308,6 +406,7 @@ pub async fn confirm_phone_verification_at(
             Some(hash),
             Some(salt),
             Some(expires_at),
+            codes_sent(&row),
             tries + 1,
             now,
         )?;
@@ -327,6 +426,7 @@ pub async fn confirm_phone_verification_at(
         None,
         None,
         None,
+        codes_sent(&row),
         0,
         now,
     )?;
@@ -365,12 +465,30 @@ mod tests {
     }
 
     #[test]
-    fn hash_code_depends_on_salt_and_code() {
-        let a = hash_code("s1", "123456");
+    fn hash_code_depends_on_key_salt_and_code() {
+        let a = hash_code(b"k1", "s1", "123456");
         assert_eq!(a.len(), 64);
-        assert_ne!(a, hash_code("s2", "123456"));
-        assert_ne!(a, hash_code("s1", "123457"));
-        assert!(same(&a, &hash_code("s1", "123456")));
+        assert_ne!(a, hash_code(b"k2", "s1", "123456"));
+        assert_ne!(a, hash_code(b"k1", "s2", "123456"));
+        assert_ne!(a, hash_code(b"k1", "s1", "123457"));
+        assert!(same(&a, &hash_code(b"k1", "s1", "123456")));
         assert!(!same(&a, "short"));
+    }
+
+    #[test]
+    fn hash_code_is_not_the_unkeyed_sha256() {
+        use sha2::Digest as _;
+        let plain = hex::encode(Sha256::digest(b"s1:123456"));
+        assert_ne!(hash_code(b"k1", "s1", "123456"), plain);
+    }
+
+    #[test]
+    fn quota_id_hides_the_number_and_changes_daily() {
+        let id = quota_id(b"k1", "+15551234567", "2026-03-02");
+        assert!(!id.contains("5551234567"));
+        assert!(id.ends_with(":2026-03-02"));
+        assert_ne!(id, quota_id(b"k1", "+15551234567", "2026-03-03"));
+        assert_ne!(id, quota_id(b"k2", "+15551234567", "2026-03-02"));
+        assert_ne!(id, quota_id(b"k1", "+15551234568", "2026-03-02"));
     }
 }

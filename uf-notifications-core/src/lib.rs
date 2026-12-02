@@ -201,8 +201,11 @@
 //!
 //! 1. Channels: implement [`NotificationChannel`] over its mail and SMS
 //!    providers and install them with [`NotificationChannels::install`] on the
-//!    Valence builder. [`channel_configured`] tells the preferences page
-//!    whether to show Text.
+//!    Valence builder, with a verification key from
+//!    [`NotificationChannels::with_verification_key`] when it installs Text.
+//!    The `lepton-channels` feature has ready-made channels over
+//!    `lepton-smtp` and `lepton-sms` in `channels::lepton`.
+//!    [`channel_configured`] tells the preferences page whether to show Text.
 //! 2. A Boson runtime (the `notifications.deliver` task) and a Chronon backend
 //!    passed to [`register_delivery_scheduler`] for messages held by quiet
 //!    hours.
@@ -212,7 +215,8 @@
 //! The host's [`ContactVerification`] also returns the verified email address
 //! through `verified_email`, answering for the delivery actor
 //! ([`delivery_actor`]) and System. People verify a phone with
-//! [`start_phone_verification`] and [`confirm_phone_verification`]. See
+//! [`start_phone_verification`] and [`confirm_phone_verification`], which
+//! cap codes per account and per number each day. See
 //! [`mod@delivery`] for routing, [`mod@digest`] and [`mod@retention`] for the
 //! jobs.
 //!
@@ -263,7 +267,8 @@ pub use delivery::register_delivery_scheduler;
 pub use delivery_policy::{delivery_actor, NOTIFICATION_DELIVERY};
 pub use dto::{notification_to_dto, NotificationDto};
 pub use generated::{
-    Notification, NotificationContact, NotificationPreference, NotificationSettings,
+    Notification, NotificationContact, NotificationPhoneQuota, NotificationPreference,
+    NotificationSettings,
 };
 /// Re-exported so senders can register kinds with
 /// `uf_notifications_core::inventory::submit!`.

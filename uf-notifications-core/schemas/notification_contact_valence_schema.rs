@@ -8,7 +8,7 @@ valence_schema! {
     NotificationContact {
         repository: "https://github.com/unified-field-dev/uf-notifications",
         table: "notification_contact",
-        version: "0.1.0",
+        version: "0.2.0",
         database: crate::embedded_surreal::DEFAULT_STORAGE,
         description: "One person's verified phone number for text notifications, and a pending verification code",
 
@@ -48,7 +48,8 @@ valence_schema! {
                 r#type: FieldType::String,
                 required: false,
             },
-            // Hex SHA-256 of salt + code; the code itself is never stored.
+            // Hex HMAC-SHA256 of salt + code, keyed with the host's verification
+            // key; the code itself is never stored.
             code_hash: {
                 r#type: FieldType::String,
                 required: false,
@@ -59,6 +60,16 @@ valence_schema! {
             },
             code_expires_at: {
                 r#type: FieldType::Datetime,
+                required: false,
+            },
+            // UTC day (`YYYY-MM-DD`) `codes_sent_count` counts.
+            codes_sent_day: {
+                r#type: FieldType::String,
+                required: false,
+            },
+            // Codes sent to this person on `codes_sent_day`.
+            codes_sent_count: {
+                r#type: FieldType::Integer,
                 required: false,
             },
             code_tries: {

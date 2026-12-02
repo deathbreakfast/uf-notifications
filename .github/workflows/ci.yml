@@ -46,6 +46,7 @@ jobs:
         run: >
           cargo clippy
           -p uf-notifications-core -p notifications-mount-host
+          --features uf-notifications-core/lepton-channels
           --all-targets -- -D warnings
       - name: cargo clippy (api, ssr)
         run: >
@@ -63,6 +64,7 @@ jobs:
       - name: cargo test (core)
         run: |
           cargo test -p uf-notifications-core
+          cargo test -p uf-notifications-core --features lepton-channels --lib
           cargo test -p uf-notifications-core --test workspace_members --test product_surface --test privacy_policy_integration
       - name: cargo test (api)
         run: |
@@ -85,7 +87,7 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D rustdoc::broken-intra-doc-links"
         run: |
-          cargo doc -p uf-notifications-core --no-deps
+          cargo doc -p uf-notifications-core --features lepton-channels --no-deps
           cargo doc -p uf-notifications-api --features ssr --no-deps
 
   deny:

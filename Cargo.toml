@@ -106,6 +106,8 @@ higgs = { git = "https://github.com/unified-field-dev/higgs", branch = "main", d
 higgs-host = { git = "https://github.com/unified-field-dev/higgs", branch = "main", default-features = false }
 higgs-identity = { git = "https://github.com/unified-field-dev/higgs", branch = "main" }
 lepton-identity = { git = "https://github.com/unified-field-dev/lepton", branch = "main", default-features = false, features = ["db-sqlite"] }
+lepton-smtp = { git = "https://github.com/unified-field-dev/lepton", branch = "main" }
+lepton-sms = { git = "https://github.com/unified-field-dev/lepton", branch = "main" }
 inventory = "0.3"
 
 # Photon

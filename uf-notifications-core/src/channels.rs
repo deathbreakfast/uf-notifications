@@ -7,6 +7,14 @@
 //! sends text; with neither, [`send_notification`](crate::send_notification)
 //! behaves exactly as an in-app-only send.
 //!
+//! A Text channel also needs a verification key, a secret the host holds
+//! (a Neutrino secret or a key loaded at boot; 32 random bytes is plenty),
+//! passed with [`NotificationChannels::with_verification_key`]. Phone
+//! verification keys its code hashes and per-number counters with it, so
+//! someone who can read the stored rows still can't recover the code. Without
+//! the key, Text counts as not configured. With the `lepton-channels` feature,
+//! `channels::lepton` has ready-made channels over `lepton-smtp` and `lepton-sms`.
+//!
 //! ```rust
 //! use std::sync::Arc;
 //! use uf_notifications_core::channels::{
@@ -36,6 +44,9 @@
 
 use std::fmt;
 use std::sync::Arc;
+
+#[cfg(feature = "lepton-channels")]
+pub mod lepton;
 
 /// A delivery channel other than in-app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -128,6 +139,7 @@ pub trait NotificationChannel: Send + Sync {
 pub struct NotificationChannels {
     email: Option<Arc<dyn NotificationChannel>>,
     text: Option<Arc<dyn NotificationChannel>>,
+    verification_key: Option<Arc<[u8]>>,
 }
 
 impl fmt::Debug for NotificationChannels {
@@ -135,6 +147,7 @@ impl fmt::Debug for NotificationChannels {
         f.debug_struct("NotificationChannels")
             .field("email", &self.email.is_some())
             .field("text", &self.text.is_some())
+            .field("verification_key", &self.verification_key.is_some())
             .finish()
     }
 }
@@ -156,6 +169,22 @@ impl NotificationChannels {
         self
     }
 
+    /// Set the secret that keys phone verification code hashes and
+    /// per-number send counters. Keep it stable across restarts: changing it
+    /// invalidates codes waiting to be confirmed and resets today's
+    /// per-number counts. An empty key counts as none.
+    #[must_use]
+    pub fn with_verification_key(mut self, key: impl Into<Vec<u8>>) -> Self {
+        let key = key.into();
+        self.verification_key = (!key.is_empty()).then(|| key.into());
+        self
+    }
+
+    /// The verification key, if the host set one.
+    pub fn verification_key(&self) -> Option<&[u8]> {
+        self.verification_key.as_deref()
+    }
+
     /// Install `channels` as a Valence extension on `builder`. Every handle
     /// built from it, including `with_actor` clones, sees them.
     pub fn install(builder: valence::ValenceBuilder, channels: Self) -> valence::ValenceBuilder {
@@ -167,11 +196,16 @@ impl NotificationChannels {
         valence.extension::<Self>()
     }
 
-    /// The channel of `kind`, if installed.
+    /// The channel of `kind`, if installed. A Text channel without a
+    /// [verification key](Self::with_verification_key) counts as not
+    /// installed.
     pub fn channel(&self, kind: ChannelKind) -> Option<&Arc<dyn NotificationChannel>> {
         match kind {
             ChannelKind::Email => self.email.as_ref(),
-            ChannelKind::Text => self.text.as_ref(),
+            ChannelKind::Text => self
+                .text
+                .as_ref()
+                .filter(|_| self.verification_key.is_some()),
         }
     }
 
@@ -211,6 +245,19 @@ mod tests {
         assert!(email_only.channel(ChannelKind::Email).is_some());
         assert!(email_only.channel(ChannelKind::Text).is_none());
         assert!(!email_only.is_empty());
+    }
+
+    #[test]
+    fn text_needs_a_verification_key() {
+        let text = NotificationChannels::new().with(Arc::new(Fake(ChannelKind::Text)));
+        assert!(text.channel(ChannelKind::Text).is_none());
+        let keyed = text.clone().with_verification_key(b"k".to_vec());
+        assert!(keyed.channel(ChannelKind::Text).is_some());
+        assert_eq!(keyed.verification_key(), Some(&b"k"[..]));
+        assert!(text
+            .with_verification_key(Vec::new())
+            .channel(ChannelKind::Text)
+            .is_none());
     }
 
     #[test]
