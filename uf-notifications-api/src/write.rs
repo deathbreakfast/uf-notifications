@@ -156,6 +156,9 @@ fn map_phone_err(err: uf_notifications_core::PhoneVerificationError) -> ServerFn
         E::InvalidNumber => "invalid phone number",
         E::TextNotConfigured => "text messages are not available",
         E::TooSoon => "wait a minute before asking for another code",
+        // One message for both, so the reply doesn't say whether other
+        // accounts are texting the same number.
+        E::DailyLimit | E::NumberDailyLimit => "too many codes today; try again tomorrow",
         E::NoPendingCode => "no verification code is waiting",
         E::Expired => "code expired",
         E::WrongCode => "wrong code",
@@ -177,7 +180,9 @@ fn map_phone_err(err: uf_notifications_core::PhoneVerificationError) -> ServerFn
 /// `"invalid phone number"` unless the number is E.164 (`+` and 8 to 15
 /// digits); `"text messages are not available"` when the host has no text
 /// channel; `"wait a minute before asking for another code"`;
-/// `"could not send the code"`; `"notification store failed"`.
+/// `"too many codes today; try again tomorrow"` after 5 codes to this
+/// account or 3 to this number in a UTC day; `"could not send the code"`;
+/// `"notification store failed"`.
 #[server]
 pub async fn start_phone_verification(
     /// Phone number in E.164 form, for example `+353861234567`. Spaces,

@@ -9,3 +9,5 @@
 //! `NotificationContact` (a verified phone and any pending code, one row per
 //! person). The last three are owner-written, readable by System jobs and the
 //! delivery service actor, and cascade-delete with the user.
+//! `NotificationPhoneQuota` counts verification codes per phone number per UTC
+//! day under a keyed hash of the number; the retention job deletes past days.

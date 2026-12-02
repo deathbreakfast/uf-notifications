@@ -85,9 +85,19 @@ project mishandles them in a security-relevant way.
   are Chronon default jobs the host registers with a System Valence. They read
   settings, preferences and contacts and delete old rows under `SYSTEM_ONLY`
   as the job's own actor.
-- **Phone verification** stores only a salted SHA-256 of the 6-digit code on
-  the owner-only `notification_contact` row, with a 10-minute expiry, 5 tries
-  and one code a minute. Server functions never return the row.
+- **Phone verification** stores only an HMAC-SHA256 of the 6-digit code,
+  keyed with the host's verification key, on the owner-only
+  `notification_contact` row, with a 10-minute expiry, 5 tries and one code a
+  minute. Reading the row without the key doesn't let anyone test codes
+  offline. Server functions never return the row. Each account gets at most 5
+  codes and each number at most 3 per UTC day, so one account can't text
+  numbers without limit. The per-number count lives in
+  `notification_phone_quota` under an HMAC of the number, never the number.
+- The delivery actor can update only `email_sent_at`, `text_sent_at` and
+  `delivery_error`: the content fields of `notification` carry an owner-only
+  field update rule. Boson factories built with
+  `router_config_reject_external_system` refuse `ServiceUser` actor JSON,
+  `svc:notifications` included, on external enqueue paths.
 - **`dev-tools`** compiles `create_test_notification`. Leave that feature off
   of `default`, `ssr`, and `hydrate`. Production hosts must not enable it.
 - Action URLs are same-origin relative paths (`sanitize_notification_url`).
