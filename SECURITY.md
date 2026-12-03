@@ -93,9 +93,10 @@ project mishandles them in a security-relevant way.
   codes and each number at most 3 per UTC day, so one account can't text
   numbers without limit. The per-number count lives in
   `notification_phone_quota` under an HMAC of the number, never the number.
-- The delivery actor can update only `email_sent_at`, `text_sent_at` and
-  `delivery_error`: the content fields of `notification` carry an owner-only
-  field update rule. Boson factories built with
+- The delivery actor can't rewrite a notification's kind, title, message,
+  url, data, subject or creation time: those fields of `notification` carry
+  an owner-only field update rule. `user` and `sender` don't yet, because
+  Valence's field update check sees record links as changed on every write. Boson factories built with
   `router_config_reject_external_system` refuse `ServiceUser` actor JSON,
   `svc:notifications` included, on external enqueue paths.
 - **`dev-tools`** compiles `create_test_notification`. Leave that feature off
