@@ -30,8 +30,9 @@ valence_schema! {
             create: { allow: [SYSTEM_ONLY, SCOPED_NOTIFICATION_CREATE] },
             // The delivery actor records `email_sent_at`, `text_sent_at` and
             // `delivery_error`. The content fields below carry their own
-            // owner-only update rule, so the delivery actor can change only
-            // those three.
+            // owner-only update rule, so the delivery actor can't rewrite
+            // them. `user` and `sender` don't: Valence's field check compares
+            // record links in two different shapes and denies every update.
             update: { allow: [OWNER_BY_USER_FIELD, NOTIFICATION_DELIVERY] },
             delete: { allow: [SYSTEM_ONLY] },
         },
@@ -45,7 +46,6 @@ valence_schema! {
             user: {
                 r#type: FieldType::Record("user"),
                 required: true,
-                policies: { update: { allow: [OWNER_BY_USER_FIELD] } },
             },
             kind: {
                 r#type: FieldType::String,
@@ -84,7 +84,6 @@ valence_schema! {
             sender: {
                 r#type: FieldType::Record("user"),
                 required: false,
-                policies: { update: { allow: [OWNER_BY_USER_FIELD] } },
             },
             subject: {
                 r#type: FieldType::String,
