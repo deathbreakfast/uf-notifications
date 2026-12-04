@@ -21,6 +21,18 @@ pub async fn setup_valence() -> Valence {
 
 /// Like [`setup_valence`], with `audiences` installed as the Valence extension.
 pub async fn setup_valence_with(audiences: Option<Arc<NotificationAudiences>>) -> Valence {
+    setup_valence_configured(|builder| match audiences {
+        Some(audiences) => audiences.install(builder),
+        None => builder,
+    })
+    .await
+}
+
+/// [`setup_valence`] with a hook on the builder, for example to install
+/// notification channels as a Valence extension.
+pub async fn setup_valence_configured(
+    configure: impl FnOnce(valence::ValenceBuilder) -> valence::ValenceBuilder,
+) -> Valence {
     valence::deletion::register_noop_deletion_dispatcher_for_tests();
     valence::clear_for_test();
 
@@ -44,16 +56,14 @@ pub async fn setup_valence_with(audiences: Option<Arc<NotificationAudiences>>) -
         RegisterBackendLogicalNamesOptions::default(),
     );
 
-    let builder = Valence::builder()
-        .database_router(Arc::new(router))
-        .default_backend_key(valence::router_key("default", SQLITE_ENGINE_ID))
-        .with_actor(Actor::System {
-            operation: "notify_privacy_test".to_string(),
-        });
-    match audiences {
-        Some(audiences) => audiences.install(builder),
-        None => builder,
-    }
+    configure(
+        Valence::builder()
+            .database_router(Arc::new(router))
+            .default_backend_key(valence::router_key("default", SQLITE_ENGINE_ID))
+            .with_actor(Actor::System {
+                operation: "notify_privacy_test".to_string(),
+            }),
+    )
     .build()
     .expect("build valence")
 }
