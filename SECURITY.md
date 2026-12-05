@@ -93,4 +93,4 @@ project mishandles them in a security-relevant way.
 - Action URLs are same-origin relative paths (`sanitize_notification_url`).
   List/page `limit` is capped; count queries load at most 500 rows.
 - Photon topic `user.notifications` is keyed by recipient; the unread badge
-  WebSocket uses `auth = "user"`.
+  WebSocket uses `auth = "user", key = "self"`.
