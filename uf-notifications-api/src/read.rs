@@ -121,7 +121,8 @@ pub async fn get_unread_notifications_by_request(
         topic = "user.notifications",
         ws = "/ws/notifications",
         strategy = "refetch",
-        auth = "user"
+        auth = "user",
+        key = "self"
     )
 )]
 #[server]

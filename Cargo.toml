@@ -167,3 +167,9 @@ photon-macros = { git = "https://github.com/unified-field-dev/photon", branch = 
 uf-quark = { git = "https://github.com/unified-field-dev/quark", branch = "main" }
 orbital-paging = { git = "https://github.com/unified-field-dev/orbital", branch = "main" }
 orbital-data = { git = "https://github.com/unified-field-dev/orbital", branch = "main" }
+
+# Temporary: photon-leptos live-collab gates (`key = "self"`) until it lands on unified-field-dev.
+[patch."https://github.com/unified-field-dev/photon-leptos"]
+photon-leptos = { git = "https://github.com/deathbreakfast/photon-leptos", branch = "live-collab-policy-goals" }
+photon-leptos-macros = { git = "https://github.com/deathbreakfast/photon-leptos", branch = "live-collab-policy-goals" }
+photon-axum = { git = "https://github.com/deathbreakfast/photon-leptos", branch = "live-collab-policy-goals" }
