@@ -92,6 +92,8 @@ pub async fn setup_shared_db() -> Valence {
 
 /// Like [`setup_shared_db`], with `audiences` installed as the Valence extension.
 pub async fn setup_shared_db_with(audiences: Option<Arc<NotificationAudiences>>) -> Valence {
+    // Deletes queue a deletion run, so its schema must be registered.
+    valence::deletion::register_deletion_run_schema_for_tests();
     let v = setup_valence_with(audiences).await;
     seed_user(TEST_USER_A, &v).await;
     seed_user(TEST_USER_B, &v).await;
