@@ -9,7 +9,7 @@ valence_schema! {
     Notification {
         repository: "https://github.com/unified-field-dev/uf-notifications",
         table: "notification",
-        version: "0.6.0",
+        version: "0.7.0",
         database: crate::embedded_surreal::DEFAULT_STORAGE,
         description: "User notification for inbox and bell",
 
@@ -29,7 +29,10 @@ valence_schema! {
             // requires it for every non-System create.
             create: { allow: [SYSTEM_ONLY, SCOPED_NOTIFICATION_CREATE] },
             // The delivery actor records `email_sent_at`, `text_sent_at` and
-            // `delivery_error`.
+            // `delivery_error`. The content fields below carry their own
+            // owner-only update rule, so the delivery actor can't rewrite
+            // them. `user` and `sender` don't: Valence's field check compares
+            // record links in two different shapes and denies every update.
             update: { allow: [OWNER_BY_USER_FIELD, NOTIFICATION_DELIVERY] },
             delete: { allow: [SYSTEM_ONLY] },
         },
@@ -47,22 +50,27 @@ valence_schema! {
             kind: {
                 r#type: FieldType::String,
                 required: true,
+                policies: { update: { allow: [OWNER_BY_USER_FIELD] } },
             },
             title: {
                 r#type: FieldType::String,
                 required: true,
+                policies: { update: { allow: [OWNER_BY_USER_FIELD] } },
             },
             message: {
                 r#type: FieldType::String,
                 required: true,
+                policies: { update: { allow: [OWNER_BY_USER_FIELD] } },
             },
             url: {
                 r#type: FieldType::String,
                 required: false,
+                policies: { update: { allow: [OWNER_BY_USER_FIELD] } },
             },
             data_json: {
                 r#type: FieldType::String,
                 required: false,
+                policies: { update: { allow: [OWNER_BY_USER_FIELD] } },
             },
             read_at: {
                 r#type: FieldType::Datetime,
@@ -71,6 +79,7 @@ valence_schema! {
             created_at: {
                 r#type: FieldType::Datetime,
                 required: true,
+                policies: { update: { allow: [OWNER_BY_USER_FIELD] } },
             },
             sender: {
                 r#type: FieldType::Record("user"),
@@ -79,6 +88,7 @@ valence_schema! {
             subject: {
                 r#type: FieldType::String,
                 required: false,
+                policies: { update: { allow: [OWNER_BY_USER_FIELD] } },
             },
             email_sent_at: {
                 r#type: FieldType::Datetime,

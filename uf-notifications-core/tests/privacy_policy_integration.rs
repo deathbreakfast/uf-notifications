@@ -15,8 +15,8 @@ use privacy_helpers::{
     as_system, as_user, setup_shared_db, setup_shared_db_with, TEST_USER_A, TEST_USER_B,
 };
 use uf_notifications_core::{
-    register_notification_audience, send_notification, Notification, NotificationAudiences,
-    SendNotification,
+    delivery_actor, register_notification_audience, send_notification, Notification,
+    NotificationAudiences, SendNotification,
 };
 use uuid::Uuid;
 use valence::{Model, RecordId};
@@ -432,4 +432,59 @@ async fn legacy_create_forged_sender_denied_sad() {
         .expect("system get")
         .expect("row present");
     assert_eq!(row.sender().map(|s| s.id()), Some(TEST_USER_A));
+}
+
+#[test]
+fn boson_factory_refuses_external_delivery_actor() {
+    // Request input can't pick `svc:notifications`: the Boson factory config
+    // rejects any ServiceUser actor JSON on the external path, and only
+    // in-process enqueues (Internal) may carry it.
+    let config = boson_valence_identity::router_config_reject_external_system("default");
+    let policy = config.actor_json_policy.expect("policy installed");
+    assert_eq!(config.actor_trust, valence::ActorTrust::External);
+    let json = serde_json::to_value(delivery_actor()).unwrap();
+    assert!(policy
+        .validate(valence::ActorTrust::External, &json)
+        .is_err());
+    assert!(policy
+        .validate(valence::ActorTrust::Internal, &json)
+        .is_ok());
+}
+
+#[tokio::test]
+async fn delivery_actor_updates_only_delivery_fields() {
+    let base = setup_shared_db().await;
+    let system = as_system(&base);
+    let delivery = system.with_actor(delivery_actor());
+    let id = mint_row(&system, TEST_USER_A).await;
+    let load = || async {
+        Notification::get(&id, &delivery, valence::use_!(r"**Test:** Fixture **Notification** load for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only."))
+            .await
+            .expect("delivery get")
+            .expect("delivery reads the row")
+    };
+
+    let content = load()
+        .await
+        .get_mutable(&delivery, valence::use_!(r"**Test:** Fixture **this data** access in `privacy_policy_integration` so the suite can arrange and assert persistence. CI and developers running the suite only."))
+        .set_title("Changed by delivery".into());
+    match content {
+        Err(_) => {}
+        Ok(m) => assert!(
+            m.commit().await.is_err(),
+            "delivery actor must not change the title"
+        ),
+    }
+
+    load()
+        .await
+        .get_mutable(&delivery, valence::use_!(r"**Test:** Fixture **this data** access in `privacy_policy_integration` so the suite can arrange and assert persistence. CI and developers running the suite only."))
+        .set_email_sent_at(Utc::now())
+        .expect("set email_sent_at")
+        .commit()
+        .await
+        .expect("delivery actor records email_sent_at");
+    let row = load().await;
+    assert_eq!(row.title(), "Privacy probe");
+    assert!(row.email_sent_at().is_some());
 }

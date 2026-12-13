@@ -6,11 +6,13 @@
 //! rows (`notification` delete is `SYSTEM_ONLY`); nothing elevates inside a
 //! request. It deletes read notifications [`READ_RETENTION_DAYS`] after
 //! `read_at` and unread ones [`UNREAD_RETENTION_DAYS`] after `created_at`.
+//! It also deletes the per-number phone code counters from past UTC days
+//! ([`phone_quota_retention_with_valence`]).
 
 use chrono::{DateTime, Duration, Utc};
 use valence::{DateTimePredicate, Model, Valence};
 
-use crate::Notification;
+use crate::{Notification, NotificationPhoneQuota};
 
 /// Days a read notification is kept after it was read.
 pub const READ_RETENTION_DAYS: i64 = 90;
@@ -73,6 +75,44 @@ pub async fn retention_with_valence(
     Ok(deleted)
 }
 
+/// Delete every phone code counter from a UTC day before `now`'s. Returns
+/// how many.
+///
+/// Run as System from the host's Chronon job; `notification_phone_quota`
+/// delete is `SYSTEM_ONLY`.
+///
+/// # Errors
+///
+/// Returns the Valence error when a query or delete fails; rows deleted
+/// before it stay deleted.
+pub async fn phone_quota_retention_with_valence(
+    valence: &Valence,
+    now: DateTime<Utc>,
+) -> valence::Result<usize> {
+    let today = now
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .expect("midnight exists")
+        .and_utc();
+    let mut deleted = 0;
+    loop {
+        let rows: Vec<NotificationPhoneQuota> = NotificationPhoneQuota::query(valence, valence::use_!(r"When the **notification retention** job runs each day, we **list Notification Phone Quota** counters from past days so they can be deleted. Only the retention job reads them this way."))
+            .where_updated_at(DateTimePredicate::Before(today))
+            .limit(BATCH)
+            .await?;
+        let n = rows.len();
+        for row in rows {
+            let Some(id) = row.id() else { continue };
+            NotificationPhoneQuota::delete_now(id.id(), valence, valence::use_!(r"When the **notification retention** job runs each day, we **delete Notification Phone Quota** counters from past days; they only limit today's verification texts. Only the retention job deletes them.")).await?;
+            deleted += 1;
+        }
+        if n < BATCH as usize {
+            break;
+        }
+    }
+    Ok(deleted)
+}
+
 mod job {
     #![allow(dead_code, missing_docs, clippy::pedantic, clippy::nursery)]
 
@@ -85,7 +125,8 @@ mod job {
     ) -> anyhow::Result<()> {
         let v = chronon_valence_identity::valence_from_context(&*ctx)?;
         let deleted = super::retention_with_valence(&v, chrono::Utc::now()).await?;
-        tracing::info!(operation = "retention", deleted);
+        let quotas = super::phone_quota_retention_with_valence(&v, chrono::Utc::now()).await?;
+        tracing::info!(operation = "retention", deleted, quotas);
         Ok(())
     }
 }

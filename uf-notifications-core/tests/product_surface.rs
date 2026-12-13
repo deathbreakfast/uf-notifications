@@ -42,8 +42,8 @@ fn notification_schema_create_system_or_scoped_read_update_owner_happy_path() {
         "create must allow System jobs and scoped session fanout (no mid-request elevate)"
     );
     assert!(
-        schema.contains(r#"version: "0.6.0""#),
-        "adding delivery fields bumps the schema version so boot sync picks it up"
+        schema.contains(r#"version: "0.7.0""#),
+        "field policy changes bump the schema version so boot sync picks them up"
     );
     for field in [
         "sender: {",

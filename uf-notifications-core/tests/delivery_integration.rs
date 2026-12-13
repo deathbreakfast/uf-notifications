@@ -26,8 +26,11 @@ use uf_notifications_core::delivery::{deliver_with_valence, ChannelOutcome, Deli
 use uf_notifications_core::digest::digest_with_valence;
 use uf_notifications_core::phone::{
     confirm_phone_verification_at, start_phone_verification_at, PhoneVerificationError,
+    MAX_CODES_PER_NUMBER_PER_DAY, MAX_CODES_PER_USER_PER_DAY,
 };
-use uf_notifications_core::retention::retention_with_valence;
+use uf_notifications_core::retention::{
+    phone_quota_retention_with_valence, retention_with_valence,
+};
 use uf_notifications_core::{
     channel_configured, contact_verified, delivery_actor, register_contact_verification,
     save_settings, send_notification, set_channel, Channel, Channels, ContactVerification, Digest,
@@ -58,6 +61,9 @@ uf_notifications_core::inventory::submit! {
         urgent: true,
     }
 }
+
+/// Verification key the lab installs with its Text channel.
+const KEY: &[u8] = b"delivery-integration-verification-key";
 
 /// Every email verified as `<id>@example.test`; phones come from this crate.
 struct EmailVerified;
@@ -133,7 +139,8 @@ async fn lab() -> Lab {
     let text = Recorder::new(ChannelKind::Text);
     let channels = NotificationChannels::new()
         .with(email.clone())
-        .with(text.clone());
+        .with(text.clone())
+        .with_verification_key(KEY);
     let system = setup_valence_configured(|b| NotificationChannels::install(b, channels)).await;
     seed_user(TEST_USER_A, &system).await;
     seed_user(TEST_USER_B, &system).await;
@@ -486,6 +493,143 @@ async fn phone_verification_needs_a_text_channel() {
         start_phone_verification_at(&a, &user(TEST_USER_A), "+15551234567", Utc::now()).await,
         Err(PhoneVerificationError::TextNotConfigured)
     ));
+}
+
+#[tokio::test]
+async fn text_channel_without_a_key_is_not_configured() {
+    let unkeyed = NotificationChannels::new().with(Recorder::new(ChannelKind::Text));
+    let system =
+        as_system(&setup_valence_configured(|b| NotificationChannels::install(b, unkeyed)).await);
+    seed_user(TEST_USER_A, &system).await;
+    assert!(!channel_configured(&system, ChannelKind::Text));
+    let a = as_user(&system, TEST_USER_A);
+    assert!(matches!(
+        start_phone_verification_at(&a, &user(TEST_USER_A), "+15551234567", Utc::now()).await,
+        Err(PhoneVerificationError::TextNotConfigured)
+    ));
+}
+
+#[tokio::test]
+async fn stored_code_hash_needs_the_key() {
+    use hmac::{Hmac, Mac};
+    use sha2::{Digest as _, Sha256};
+
+    let lab = lab().await;
+    let a = lab.user(TEST_USER_A);
+    start_phone_verification_at(&a, &user(TEST_USER_A), "+15551234567", Utc::now())
+        .await
+        .unwrap();
+    let code = last_code(&lab.text);
+    // The owner can read the row, so assume an attacker can too.
+    let row = NotificationContact::get(TEST_USER_A, &a, valence::use_!(r"**Test:** Read a **Notification Contact** row in `tests` to check how the code is stored. CI and developers running the suite only."))
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = row.code_hash().cloned().unwrap();
+    let salt = row.code_salt().cloned().unwrap();
+    let keyed = |key: &[u8], code: &str| {
+        let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
+        mac.update(format!("code:{salt}:{code}").as_bytes());
+        hex::encode(mac.finalize().into_bytes())
+    };
+
+    assert!(!stored.contains(&code));
+    assert_ne!(
+        stored,
+        hex::encode(Sha256::digest(format!("{salt}:{code}"))),
+        "the old unkeyed hash must not match"
+    );
+    assert_ne!(
+        stored,
+        keyed(b"some-other-key", &code),
+        "a guessed key must not match"
+    );
+    assert_eq!(stored, keyed(KEY, &code), "only the host key reproduces it");
+}
+
+#[tokio::test]
+async fn phone_codes_capped_per_account_per_day() {
+    let lab = lab().await;
+    let a = lab.user(TEST_USER_A);
+    let me = user(TEST_USER_A);
+    let t0 = utc(2026, 3, 2, 9, 0);
+    // A different number each time, so only the per-account cap applies.
+    for i in 0..MAX_CODES_PER_USER_PER_DAY {
+        start_phone_verification_at(
+            &a,
+            &me,
+            &format!("+1555123450{i}"),
+            t0 + Duration::minutes(i),
+        )
+        .await
+        .unwrap();
+    }
+    let sent = lab.text.sent().len();
+    assert!(matches!(
+        start_phone_verification_at(&a, &me, "+15551234599", t0 + Duration::hours(1)).await,
+        Err(PhoneVerificationError::DailyLimit)
+    ));
+    assert_eq!(lab.text.sent().len(), sent, "nothing sent past the cap");
+
+    // Another account is unaffected, and the next UTC day starts over.
+    start_phone_verification_at(
+        &lab.user(TEST_USER_B),
+        &user(TEST_USER_B),
+        "+15551234598",
+        t0,
+    )
+    .await
+    .unwrap();
+    start_phone_verification_at(&a, &me, "+15551234599", utc(2026, 3, 3, 0, 1))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn phone_codes_capped_per_number_per_day() {
+    let lab = lab().await;
+    let number = "+15557654321";
+    let t0 = utc(2026, 3, 2, 9, 0);
+    let people = ["quota-c", "quota-d", "quota-e", "quota-f"];
+    for who in people {
+        seed_user(who, &lab.system).await;
+    }
+    let first = MAX_CODES_PER_NUMBER_PER_DAY as usize;
+    for who in &people[..first] {
+        start_phone_verification_at(&lab.user(who), &user(who), number, t0)
+            .await
+            .unwrap();
+    }
+    let last = people[first];
+    let sent = lab.text.sent().len();
+    assert!(matches!(
+        start_phone_verification_at(&lab.user(last), &user(last), number, t0).await,
+        Err(PhoneVerificationError::NumberDailyLimit)
+    ));
+    assert_eq!(lab.text.sent().len(), sent, "nothing sent past the cap");
+    // The same account can still verify another number.
+    start_phone_verification_at(&lab.user(last), &user(last), "+15557654322", t0)
+        .await
+        .unwrap();
+
+    // Retention keeps today's counters and drops them the next day, which
+    // lets the number receive codes again.
+    let next_day = utc(2026, 3, 3, 0, 5);
+    assert_eq!(
+        phone_quota_retention_with_valence(&lab.system, t0)
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(
+        phone_quota_retention_with_valence(&lab.system, next_day)
+            .await
+            .unwrap()
+            >= 1
+    );
+    start_phone_verification_at(&lab.user(people[0]), &user(people[0]), number, next_day)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
