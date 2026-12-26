@@ -14,21 +14,24 @@
 //!   is under the sending actor's privacy. Never elevate to `Actor::System`
 //!   inside a check.
 //! - An `Err` from a check denies the create.
-//! - With no check registered for a subject table, the create is allowed only
-//!   when the recipient is the actor itself.
+//! - With no check registered for a subject table, or no registry installed on
+//!   the Valence at all, the create is allowed only when the recipient is the
+//!   actor itself.
 //!
 //! # Where checks live
 //!
 //! Checks live in a [`NotificationAudiences`] registry that the policy reads
 //! from the acting Valence through [`valence::Valence::extension`]. A host
-//! installs one with [`NotificationAudiences::install`] when it builds Valence;
-//! every handle made from it with `with_actor` sees the same registry.
+//! must install one with [`NotificationAudiences::install`] when it builds
+//! Valence; every handle made from it with `with_actor` sees the same registry.
+//! A Valence with no installed registry is fail-closed: scoped creates pass
+//! only when the recipient is the actor.
 //!
 //! [`register_notification_audience`] fills the default registry,
-//! [`NotificationAudiences::shared`]. The policy uses that one only when the
-//! host installed none, so a host that installs `shared()` (or its own
-//! registry) decides which checks apply. Registering the same key again
-//! replaces the earlier check and logs a `warn`.
+//! [`NotificationAudiences::shared`]. It applies only on a host that installed
+//! `shared()`; installing it lets products register checks lazily (for
+//! example on first send). Registering the same key again replaces the earlier
+//! check and logs a `warn`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -87,10 +90,10 @@ impl NotificationAudiences {
 
     /// The default registry that [`register_notification_audience`] fills.
     ///
-    /// The policy falls back to it when the acting Valence has no
-    /// `NotificationAudiences` extension. A host can install this same handle
-    /// so checks registered later (for example lazily on first send) still
-    /// apply.
+    /// It applies only when a host installs this handle with
+    /// [`NotificationAudiences::install`]; the policy never reads it on its
+    /// own. Installing it means checks registered later (for example lazily on
+    /// first send) still apply.
     #[must_use]
     pub fn shared() -> Arc<Self> {
         static SHARED: OnceLock<Arc<NotificationAudiences>> = OnceLock::new();
@@ -150,8 +153,8 @@ impl NotificationAudiences {
 /// table-wide one. Registering the same key again replaces the earlier check
 /// and logs a `warn`.
 ///
-/// This fills [`NotificationAudiences::shared`], which applies when the host
-/// installed no registry of its own or installed `shared()` itself.
+/// This fills [`NotificationAudiences::shared`], which applies only when the
+/// host installed it on Valence with [`NotificationAudiences::install`].
 ///
 /// # Examples
 ///
@@ -178,16 +181,14 @@ where
     NotificationAudiences::shared().register(table, kind, check);
 }
 
-/// The check for `(table, kind)` from the registry installed on `v`, else the
-/// shared default registry.
+/// The check for `(table, kind)` from the registry installed on `v`. With no
+/// registry installed there is no check, so the policy is fail-closed.
 pub(crate) fn lookup_audience_check(
     v: &valence::Valence,
     table: &str,
     kind: &str,
 ) -> Option<NotificationAudienceCheck> {
-    v.extension::<NotificationAudiences>()
-        .unwrap_or_else(NotificationAudiences::shared)
-        .lookup(table, kind)
+    v.extension::<NotificationAudiences>()?.lookup(table, kind)
 }
 
 #[cfg(test)]
@@ -224,13 +225,13 @@ mod tests {
     }
 
     #[test]
-    fn installed_registry_replaces_shared_and_shared_is_the_fallback() {
+    fn only_an_installed_registry_applies_and_none_is_fail_closed() {
         register_notification_audience("audience_unit_shared", None, |_, _, _| {
             Box::pin(async { Ok(true) })
         });
 
         let without = memory_valence(None);
-        assert!(lookup_audience_check(&without, "audience_unit_shared", "any").is_some());
+        assert!(lookup_audience_check(&without, "audience_unit_shared", "any").is_none());
 
         let installed = memory_valence(Some(Arc::new(NotificationAudiences::new())));
         assert!(lookup_audience_check(&installed, "audience_unit_shared", "any").is_none());
