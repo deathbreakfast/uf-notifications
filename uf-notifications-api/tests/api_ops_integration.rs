@@ -1,4 +1,4 @@
-//! Valence-injected API ops: list / page / counts / mark (happy + sad).
+//! Valence-injected API ops: list / page / counts / mark / delete (happy + sad).
 
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -10,10 +10,11 @@ use std::sync::{Arc, Mutex};
 
 use common::{as_system, as_user, setup_shared_db, TEST_USER_A, TEST_USER_B};
 use uf_notifications_api::{
-    list_for_user, mark_all_read_for_user, mark_read_for_user, mark_unread_for_user,
-    notification_count_for_user, notifications_page_for_request, notifications_page_for_user,
-    today_count_for_user, unread_count_for_user, unread_page_for_request, unread_page_for_user,
-    unread_preview_for_user, NotificationDto, NotificationReadFilter, Page, PageRequest,
+    delete_for_user, list_for_user, mark_all_read_for_user, mark_read_for_user,
+    mark_unread_for_user, notification_count_for_user, notifications_page_for_request,
+    notifications_page_for_user, today_count_for_user, unread_count_for_user,
+    unread_page_for_request, unread_page_for_user, unread_preview_for_user, NotificationDto,
+    NotificationReadFilter, Page, PageRequest,
 };
 use uf_notifications_core::{send_notification, SendNotification};
 use uuid::Uuid;
@@ -281,6 +282,52 @@ async fn mark_read_unread_all_happy_and_not_found_sad() {
             .expect("still unread for owner"),
         1,
         "peer mark must not commit on owner's row"
+    );
+}
+
+#[tokio::test]
+async fn delete_own_happy_peer_and_unknown_silent_sad() {
+    // Deletes queue a deletion run, so its schema must be registered.
+    valence::deletion::register_deletion_run_schema_for_tests();
+    let base = setup_shared_db().await;
+    let system = as_system(&base);
+    let owner = as_user(&base, TEST_USER_A);
+    let peer = as_user(&base, TEST_USER_B);
+    let owner_id = RecordId::new("user", TEST_USER_A);
+
+    let keep = mint(&system, TEST_USER_A, "Keep").await;
+    let drop = mint(&system, TEST_USER_A, "Drop").await;
+
+    delete_for_user(&owner, drop).await.expect("owner delete");
+    let ids: Vec<Uuid> = list_for_user(&owner, owner_id.clone())
+        .await
+        .expect("list after delete")
+        .iter()
+        .map(|n| n.notification_id)
+        .collect();
+    assert_eq!(ids, vec![keep], "only the deleted row leaves the inbox");
+    assert_eq!(
+        unread_count_for_user(&owner, owner_id.clone())
+            .await
+            .expect("unread after delete"),
+        1
+    );
+
+    delete_for_user(&owner, drop)
+        .await
+        .expect("deleting again is a silent Ok");
+    delete_for_user(&owner, Uuid::new_v4())
+        .await
+        .expect("unknown id is a silent Ok");
+
+    // Peer can't see the owner's row, so the call is a silent Ok and the row stays.
+    delete_for_user(&peer, keep).await.expect("peer silent");
+    assert_eq!(
+        unread_count_for_user(&owner, owner_id)
+            .await
+            .expect("owner row survives peer delete"),
+        1,
+        "peer delete must not remove the owner's row"
     );
 }
 

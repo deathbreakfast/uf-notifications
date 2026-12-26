@@ -266,10 +266,11 @@ mod write;
 
 #[cfg(feature = "ssr")]
 pub use ops::{
-    inbox_page_for_request, list_for_user, mark_all_read_for_user, mark_read_for_user,
-    mark_unread_for_user, notification_count_for_user, notifications_page_for_request,
-    notifications_page_for_user, today_count_for_user, unread_count_for_user,
-    unread_page_for_request, unread_page_for_user, unread_preview_for_user, NotificationOpsError,
+    delete_for_user, inbox_page_for_request, list_for_user, mark_all_read_for_user,
+    mark_read_for_user, mark_unread_for_user, notification_count_for_user,
+    notifications_page_for_request, notifications_page_for_user, today_count_for_user,
+    unread_count_for_user, unread_page_for_request, unread_page_for_user, unread_preview_for_user,
+    NotificationOpsError,
 };
 
 #[cfg(feature = "ssr")]
@@ -308,9 +309,9 @@ pub use session::{
 #[cfg(feature = "dev-tools")]
 pub use write::create_test_notification;
 pub use write::{
-    confirm_phone_verification, mark_all_notifications_read, mark_notification_read,
-    mark_notification_unread, set_notification_channel, set_notification_settings,
-    start_phone_verification,
+    confirm_phone_verification, delete_notification, mark_all_notifications_read,
+    mark_notification_read, mark_notification_unread, set_notification_channel,
+    set_notification_settings, start_phone_verification,
 };
 
 #[cfg(test)]

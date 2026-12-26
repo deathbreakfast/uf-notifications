@@ -42,7 +42,7 @@ fn notification_schema_create_system_or_scoped_read_update_owner_happy_path() {
         "create must allow System jobs and scoped session fanout (no mid-request elevate)"
     );
     assert!(
-        schema.contains(r#"version: "0.7.0""#),
+        schema.contains(r#"version: "0.8.0""#),
         "field policy changes bump the schema version so boot sync picks them up"
     );
     for field in [
@@ -69,8 +69,8 @@ fn notification_schema_create_system_or_scoped_read_update_owner_happy_path() {
         "update is the owner (mark-read) and the delivery actor (delivery fields)"
     );
     assert!(
-        schema.contains("delete: { allow: [SYSTEM_ONLY] }"),
-        "delete must stay SYSTEM_ONLY"
+        schema.contains("delete: { allow: [SYSTEM_ONLY, OWNER_BY_USER_FIELD] }"),
+        "delete is System jobs and the owner only"
     );
 }
 

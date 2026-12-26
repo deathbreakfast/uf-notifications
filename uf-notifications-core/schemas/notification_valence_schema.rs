@@ -9,7 +9,7 @@ valence_schema! {
     Notification {
         repository: "https://github.com/unified-field-dev/uf-notifications",
         table: "notification",
-        version: "0.7.0",
+        version: "0.8.0",
         database: crate::embedded_surreal::DEFAULT_STORAGE,
         description: "User notification for inbox and bell",
 
@@ -34,7 +34,9 @@ valence_schema! {
             // them. `user` and `sender` don't: Valence's field check compares
             // record links in two different shapes and denies every update.
             update: { allow: [OWNER_BY_USER_FIELD, NOTIFICATION_DELIVERY] },
-            delete: { allow: [SYSTEM_ONLY] },
+            // The owner deletes their own rows from the inbox; SYSTEM_ONLY is
+            // for the retention job and seeds.
+            delete: { allow: [SYSTEM_ONLY, OWNER_BY_USER_FIELD] },
         },
 
         fields: [
