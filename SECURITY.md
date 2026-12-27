@@ -56,9 +56,10 @@ project mishandles them in a security-relevant way.
   the audience list. An error from a check denies the create. The policy reads
   checks from the `NotificationAudiences` registry installed on the acting
   Valence as an extension (`NotificationAudiences::install`), so a host decides
-  which registry applies when it builds Valence. When the host installed none,
-  the policy uses the default registry that
-  `register_notification_audience(table, kind, check)` fills. A later
+  which registry applies when it builds Valence. A host that wants
+  `register_notification_audience(table, kind, check)` to apply installs
+  `NotificationAudiences::shared()`. A Valence with no installed registry is
+  fail-closed: only a notification to the actor itself passes. A later
   registration for the same table and kind replaces the earlier one and logs a
   `warn`.
 - **No subject:** a non-System row without a `subject` is allowed only when

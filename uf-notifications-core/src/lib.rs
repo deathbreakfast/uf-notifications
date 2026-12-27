@@ -72,8 +72,8 @@
 //!
 //! Set `subject: Some("table:id")` to send a scoped notification as the session actor:
 //! the actor must be able to read the subject, and the recipient must pass the
-//! audience check the host registered with [`register_notification_audience`] (or on
-//! the [`NotificationAudiences`] it installed on Valence). The
+//! audience check in the [`NotificationAudiences`] the host installed on Valence
+//! (install [`NotificationAudiences::shared`] to use [`register_notification_audience`]). The
 //! row's `sender` is always the acting Valence's actor.
 //!
 //! Photon publish failures after a successful upsert are logged and do not fail this

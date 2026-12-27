@@ -335,7 +335,8 @@ async fn scoped_create_ignores_shared_check_when_host_installs_registry_sad() {
 }
 
 #[tokio::test]
-async fn scoped_create_falls_back_to_shared_registry_happy_path() {
+async fn scoped_create_without_installed_registry_is_fail_closed_sad() {
+    // The shared registry would admit B, but the host installed no registry.
     register_notification_audience(
         "notification",
         Some("scoped-shared-fallback"),
@@ -346,12 +347,42 @@ async fn scoped_create_falls_back_to_shared_registry_happy_path() {
     let sender = as_user(&base, TEST_USER_A);
     let subject = owned_subject(&system, TEST_USER_A).await;
 
-    send_notification(
+    let to_peer = send_notification(
         scoped_send(TEST_USER_B, "scoped-shared-fallback", &subject),
         &sender,
     )
+    .await;
+    assert!(
+        to_peer.is_err(),
+        "no installed registry must refuse other recipients, got {to_peer:?}"
+    );
+    send_notification(
+        scoped_send(TEST_USER_A, "scoped-shared-fallback", &subject),
+        &sender,
+    )
     .await
-    .expect("with no installed registry, the shared one applies");
+    .expect("recipient == actor still passes without a registry");
+}
+
+#[tokio::test]
+async fn scoped_create_applies_lazily_registered_check_when_shared_installed_happy_path() {
+    let base = setup_shared_db_with(Some(NotificationAudiences::shared())).await;
+    // Registered after Valence was built, as products do on first send.
+    register_notification_audience(
+        "notification",
+        Some("scoped-shared-lazy"),
+        |_, recipient, _| Box::pin(async move { Ok(recipient == TEST_USER_B) }),
+    );
+    let system = as_system(&base);
+    let sender = as_user(&base, TEST_USER_A);
+    let subject = owned_subject(&system, TEST_USER_A).await;
+
+    send_notification(
+        scoped_send(TEST_USER_B, "scoped-shared-lazy", &subject),
+        &sender,
+    )
+    .await
+    .expect("an installed shared registry applies checks registered later");
 }
 
 #[tokio::test]

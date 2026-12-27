@@ -11,9 +11,8 @@
 //!   1. The actor can read `subject` through its own [`Valence`].
 //!   2. The recipient (`user`) is in the subject's audience, answered by the
 //!      check in the [`crate::NotificationAudiences`] installed on the acting
-//!      Valence, or in the shared registry that
-//!      [`crate::register_notification_audience`] fills when none is installed.
-//!      With no check registered, only `recipient == actor` passes.
+//!      Valence. With no check registered, or no registry installed, only
+//!      `recipient == actor` passes.
 //! - **Row without `subject`**: allowed only when the recipient is the actor
 //!   (a note to yourself).
 //!
