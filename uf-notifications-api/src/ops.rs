@@ -791,7 +791,7 @@ pub async fn delete_for_user(
     async {
         let id_str = notification_id.to_string();
         let maybe_notification: Option<NotificationModel> =
-            optional_notification(NotificationModel::get(&id_str, valence, valence::use_!(r"In **notifications**, we **load Notification Model** to check the row exists and is the caller's before deleting it. The result decides whether the delete runs and is not displayed.")).await)?;
+            optional_notification(NotificationModel::get(&id_str, valence, valence::use_!(r"In **notifications**, we **look up the notification you asked to delete** to confirm it's yours before removing it. Nothing from it is shown; it only decides whether the delete goes ahead.")).await)?;
 
         if maybe_notification.is_some() {
             NotificationModel::delete(&id_str, valence, valence::use_!(r"In **notifications**, we **delete a notification** the signed-in person removed from their inbox. Only the owner (or a System job) may delete it."))
