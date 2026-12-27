@@ -1,4 +1,4 @@
-//! Auth-scoped notification write paths (mark read / unread / create).
+//! Auth-scoped notification write paths (mark read / unread / delete / create).
 
 use leptos::prelude::*;
 use uuid::Uuid;
@@ -86,6 +86,39 @@ pub async fn mark_notification_unread(
     let (ctx, _user_id) = require_auth_user().await?;
     let v = user_valence(&ctx)?;
     ops::mark_unread_for_user(&v, notification_id)
+        .await
+        .map_err(map_ops_err)
+}
+
+/// Delete one of the signed-in person's notifications
+///
+/// Runs as the session actor; the notification schema lets the owner delete
+/// their own rows. Missing rows and privacy-hidden rows complete with `Ok(())`
+/// so callers cannot enumerate other users' notifications by id.
+///
+/// # Errors
+///
+/// Same auth failures as [`crate::list_notifications`]. Valence load or delete
+/// failures map to `"notification store failed"` without engine display text.
+/// A missing or hidden notification is not an error.
+///
+/// # Examples
+///
+/// ```rust,ignore
+/// use uf_notifications_api::delete_notification;
+/// use uuid::Uuid;
+///
+/// let id = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000")?;
+/// delete_notification(id).await?;
+/// ```
+#[server]
+pub async fn delete_notification(
+    /// Unique id of the notification to delete.
+    notification_id: Uuid,
+) -> Result<(), ServerFnError> {
+    let (ctx, _user_id) = require_auth_user().await?;
+    let v = user_valence(&ctx)?;
+    ops::delete_for_user(&v, notification_id)
         .await
         .map_err(map_ops_err)
 }

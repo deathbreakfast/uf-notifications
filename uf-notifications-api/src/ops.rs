@@ -772,3 +772,41 @@ pub async fn mark_unread_for_user(
     ))
     .await
 }
+
+/// Delete one of the caller's notifications. Missing/hidden rows → `Ok(())`,
+/// so a caller can't tell another person's id from an unknown one.
+///
+/// The row is queued for Valence deletion: it stops showing in reads at once
+/// and the deletion run removes it afterwards. Runs as whatever actor
+/// `valence` carries; the schema's delete policy allows the owner and System.
+///
+/// # Errors
+///
+/// [`NotificationOpsError::Store`] when the load or the delete fails, including
+/// a delete policy denial on a row the caller can read.
+pub async fn delete_for_user(
+    valence: &Valence,
+    notification_id: Uuid,
+) -> Result<(), NotificationOpsError> {
+    async {
+        let id_str = notification_id.to_string();
+        let maybe_notification: Option<NotificationModel> =
+            optional_notification(NotificationModel::get(&id_str, valence, valence::use_!(r"In **notifications**, we **look up the notification you asked to delete** to confirm it's yours before removing it. Nothing from it is shown; it only decides whether the delete goes ahead.")).await)?;
+
+        if maybe_notification.is_some() {
+            NotificationModel::delete(&id_str, valence, valence::use_!(r"In **notifications**, we **delete a notification** the signed-in person removed from their inbox. Only the owner (or a System job) may delete it."))
+                .await
+                .map_err(store_err)?;
+            tracing::Span::current().record("outcome", "deleted");
+        } else {
+            tracing::Span::current().record("outcome", "not_found");
+        }
+        Ok(())
+    }
+    .instrument(tracing::info_span!(
+        "uf_notifications.delete",
+        operation = "delete",
+        outcome = tracing::field::Empty,
+    ))
+    .await
+}

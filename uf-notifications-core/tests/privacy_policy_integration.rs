@@ -151,31 +151,35 @@ async fn owner_read_update_happy_peer_denied_sad() {
 }
 
 #[tokio::test]
-async fn peer_and_session_delete_deny_system_delete_happy() {
+async fn peer_delete_denied_owner_and_system_delete_happy() {
     let base = setup_shared_db().await;
     let system = as_system(&base);
     let owner = as_user(&base, TEST_USER_A);
     let peer = as_user(&base, TEST_USER_B);
 
-    let id = mint_row(&system, TEST_USER_A).await;
+    let inbox_row = mint_row(&system, TEST_USER_A).await;
 
-    let peer_delete = Notification::delete(&id, &peer, valence::use_!(r"**Test:** Fixture **Notification** remove for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only.")).await;
+    let peer_delete = Notification::delete(&inbox_row, &peer, valence::use_!(r"**Test:** Fixture **Notification** remove for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only.")).await;
     assert!(
         peer_delete.is_err(),
-        "peer delete must fail under SYSTEM_ONLY, got {peer_delete:?}"
+        "peer must not delete another user's notification, got {peer_delete:?}"
     );
-
-    let owner_delete = Notification::delete(&id, &owner, valence::use_!(r"**Test:** Fixture **Notification** remove for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only.")).await;
     assert!(
-        owner_delete.is_err(),
-        "owner delete must fail under SYSTEM_ONLY, got {owner_delete:?}"
+        Notification::get(&inbox_row, &owner, valence::use_!(r"**Test:** Fixture **Notification** load for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only.")).await.ok().flatten().is_some(),
+        "a denied peer delete leaves the owner's row"
     );
 
-    Notification::delete(&id, &system, valence::use_!(r"**Test:** Fixture **Notification** remove for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only."))
+    Notification::delete(&inbox_row, &owner, valence::use_!(r"**Test:** Fixture **Notification** remove for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only."))
+        .await
+        .expect("owner may delete their own notification");
+    let gone = Notification::get(&inbox_row, &owner, valence::use_!(r"**Test:** Fixture **Notification** load for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only.")).await.ok().flatten();
+    assert!(gone.is_none(), "owner delete must hide or remove the row");
+
+    let jobs = mint_row(&system, TEST_USER_A).await;
+    Notification::delete(&jobs, &system, valence::use_!(r"**Test:** Fixture **Notification** remove for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only."))
         .await
         .expect("system may delete");
-
-    let gone = Notification::get(&id, &system, valence::use_!(r"**Test:** Fixture **Notification** load for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only.")).await.ok().flatten();
+    let gone = Notification::get(&jobs, &system, valence::use_!(r"**Test:** Fixture **Notification** load for `tests` so the suite can arrange and assert persistence behavior. CI and developers running the suite only.")).await.ok().flatten();
     assert!(gone.is_none(), "system delete must hide or remove the row");
 }
 
